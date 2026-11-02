@@ -1,0 +1,277 @@
+# 学历/证书查询系统技术架构与系统设计方案
+
+> **项目名称**：学历证书全国核验查询系统  
+> **设计对标**：[参考站点（技能人才评价证书全国查询系统）](http://wdpxxx.wmnr.cn/)  
+> **文档版本**：v1.0.0  
+> **编制日期**：2026-11-03  
+> **适用场景**：团队内部技术方案评审、产品/业务需求确认、开会决策讨论  
+
+---
+
+## 1. 项目背景与目标
+
+### 1.1 背景概述
+为满足教育培训机构、院校或企业对学员学历、结业证书、技能评定证书等数字化凭证的线上核验需求，计划建设一套安全、轻量、高可用、易维护的**学历证书在线查询与核验系统**。系统整体交互模式与视觉呈现参考公信力查询系统（对标 `http://wdpxxx.wmnr.cn/`），兼顾桌面端与移动端访问体验。
+
+### 1.2 建设目标
+1. **公众核验端**：
+   - 提供极简、直观、响应式的查询界面。
+   - 实现**三要素精确匹配**（姓名 + 证件号码 + 证书编号），严防数据撞库遍历。
+   - 结果呈现采用**标准卡片式双列流式布局**，支持防伪水印、二维码溯源、以及一键打印/导出证明文件。
+2. **后台管理端**：
+   - 证书数据全生命周期管理（新增、修改、作废、删除）。
+   - 提供**Excel 批量导入/导出**，支持数万条数据的快速录入与容错校验。
+   - 具备完备的管理员鉴权与查询访问审计日志，支持请求频控与人机验证。
+3. **架构与运维指标**：
+   - **轻量低耦合**：支持单机单文件极简部署，亦支持 Docker 容器化快速编排。
+   - **高性能响应**：高并发场景下单次核验响应时间 < 50ms。
+   - **高安全性**：敏感信息脱敏显示、防爬虫限流、全站 HTTPS 加密。
+
+---
+
+## 2. 核心业务流程设计
+
+### 2.1 公众查询核验流程
+```mermaid
+flowchart TD
+    Start([用户访问查询首页]) --> Input[输入: 姓名 + 证件号码 + 证书编号]
+    Input --> SecurityCheck{人机校验 / 频控校验}
+    SecurityCheck -- 触发风控拦截 --> Block[提示请求过于频繁或人机验证失败]
+    SecurityCheck -- 校验通过 --> QueryDB[(检索数据底层)]
+    
+    QueryDB --> MatchCheck{三要素是否完全一致?}
+    MatchCheck -- 不匹配/不存在 --> EmptyResult[展示友好空状态提示:<br/>未查询到符合条件的证书信息]
+    MatchCheck -- 严格匹配成功 --> LogAccess[写入核验审计日志]
+    
+    LogAccess --> RenderResult[渲染卡片式详情页]
+    RenderResult --> SubDetails[1. 基础信息展示<br/>2. 院校与学历专业信息<br/>3. 证书编号与发证结论<br/>4. 动态防伪水印与溯源二维码]
+    SubDetails --> Actions[用户操作: 返回 / 打印证明 / 扫码分享]
+```
+
+### 2.2 管理员运维与数据入库流程
+```mermaid
+flowchart TD
+    AdminLogin([管理员安全登录]) --> TokenAuth{Token/Session 鉴权}
+    TokenAuth -- 失败 --> LoginErr[拒绝访问]
+    TokenAuth -- 成功 --> AdminDash[管理控制台 Dashboard]
+    
+    AdminDash --> BatchImport[1. 批量 Excel 数据导入]
+    AdminDash --> ManualCRUD[2. 单条录入 / 修改 / 状态作废]
+    AdminDash --> AuditLog[3. 查询日志监控与审计]
+    AdminDash --> SysConfig[4. 系统标题与全局参数配置]
+    
+    BatchImport --> UploadXLSX[上传标准 .xlsx 文件]
+    UploadXLSX --> ValidateData{格式与必填字段校验}
+    ValidateData -- 校验有误 --> ErrorReport[生成错误行报告供下载]
+    ValidateData -- 校验通过 --> UpsertDB[(批量事务写入数据库)]
+```
+
+---
+
+## 3. 系统技术架构与选型
+
+经综合技术选型对比，推荐采用 **现代化轻量全栈架构（Python FastAPI + SQLite/MySQL + 响应式前端）**。
+
+### 3.1 总体架构分层
+```mermaid
+graph TB
+    subgraph ClientLayer [表现层 Client Layer]
+        PC[PC 浏览器]
+        Mobile[移动端 H5 / 微信浏览器]
+        AdminUI[响应式管理后台]
+    end
+
+    subgraph GatewayLayer [接入与安全层 Gateway & Security]
+        Nginx[Nginx 反向代理 / SSL 终止]
+        RateLimiter[IP 频控 / Rate Limiter]
+        WAF[防 SQL 注入 / XSS 过滤]
+    end
+
+    subgraph ServiceLayer [业务与核心服务层 Core API Service]
+        FastAPI[FastAPI 异步核心引擎]
+        QueryService[精确核验服务]
+        ImportService[Excel 解析引擎 openpyxl]
+        AuthService[JWT 鉴权 / RBAC 权限控制]
+        AuditService[异步日志审计]
+    end
+
+    subgraph DataLayer [数据持久层 Persistence Layer]
+        MainDB[(主数据库: SQLite / MySQL)]
+        FileStore[(本地附件/证件照存储)]
+    end
+
+    ClientLayer --> GatewayLayer
+    GatewayLayer --> ServiceLayer
+    ServiceLayer --> DataLayer
+```
+
+### 3.2 技术栈明细
+| 模块 | 推荐技术 | 选型原因 |
+| :--- | :--- | :--- |
+| **后端框架** | Python 3.10+ / FastAPI | 高性能异步 ASGI 架构，内置 Pydantic 严格输入校验，接口自动生成 OpenAPI 文档 |
+| **ORM / 数据交互** | SQLAlchemy 2.0 + Alembic | 数据库解耦，开发阶段零配置使用 SQLite，生产环境一行配置平滑切换 MySQL/PostgreSQL |
+| **前端核验页** | 原生 HTML5 + CSS3 + 现代 JS | 零打包依赖、毫秒级首屏加载、完全还原参考站视觉风格、极小资源消耗 |
+| **后台管理前端** | 响应式 Admin UI (轻量现代化模板) | 适配桌面与平板，操作高效，包含数据表格、筛选搜索、模态框编辑、导入弹窗 |
+| **Excel 引擎** | OpenPyXL / Pandas | 工业级 Excel 读写，支持大数据量流式导入，自动校验证件号与日期格式 |
+| **部署形态** | Docker / Uvicorn + Systemd | 单机独立镜像交付，容器化一键部署与数据挂载 |
+
+---
+
+## 4. 界面与交互设计（对标 http://wdpxxx.wmnr.cn/）
+
+### 4.1 查询首页规范
+* **顶部导航与标识（Top Banner）**：
+  * 主标题：系统名称（例如：`全国高等教育学历证书查询系统` 或 `技能人才评价证书全国查询系统`）
+  * 副标题：英文对应标识（如 `National Inquiry System for Skilled Talent Evaluation Certificates`）
+  * 下方贯穿一条深蓝（`#003366`）主基调分隔线，奠定权威严谨氛围。
+* **搜索卡片区域（Search Box）**：
+  * 背景微灰居中卡片（`#ECEFF0`），四周留白，适配各类屏幕居中。
+  * **三项必填输入框**：
+    1. **姓　　名**：占位提示“请输入你的姓名”，去除前后空格。
+    2. **证件号码**：占位提示“请输入你的证件号码”（支持 18 位身份证或护照格式校验）。
+    3. **证书编号**：占位提示“请输入你的证书编号”。
+  * **提交按钮**：醒目深蓝/科技蓝按钮（`#2F90C5`），hover 时微动效。
+  * **提示备注**：`注：请输入姓名、证件号码和证书编号即可查询。`
+
+### 4.2 查询结果页规范
+* **标题区**：醒目居中大标题 `证书查询结果` / `学历查询结果`，附带科技蓝渐变下划线。
+* **信息展示卡片（Info Card）**：
+  * 采用白色圆角卡片（`border-radius: 8px`，微微投影 `box-shadow`）。
+  * 顶部带有卡片 Header：左侧蓝色装饰块 + 标题文字 `基本信息与学历详情`。
+  * **内容布局（对标原站特色：一排双列流式）**：
+    * 桌面端（PC）：采用 2 列 Grid 布局（Label 固定宽 100px，Value 自动延伸换行）。
+    * 移动端（Mobile）：自适应调整间距与字体大小，保持整洁清晰排版。
+* **字段展示清单**：
+  1. **姓名**：张三
+  2. **性别**：男 / 女
+  3. **出生日期**：1998年05月20日
+  4. **证件号码**：`110101********1234`（前6位、后4位明文，中间8位脱敏）
+  5. **院校名称 / 评定机构**：XX工程技术大学 / XX职业评价中心
+  6. **专业名称**：计算机应用技术 / 机械制造
+  7. **学历层次 / 技能等级**：专科 / 本科 / 三级(高级工)
+  8. **学习形式**：普通全日制 / 成人脱产 / 网络教育
+  9. **证书编号**：`G20231102987654`（高亮加粗）
+  10. **入学日期**：2020年09月01日
+  11. **毕业/发证日期**：2024年06月30日
+  12. **毕（结）业结论**：毕业 / 合格
+  13. **核验状态**：有效（绿色徽标标识）
+* **防伪与增值功能**：
+  * **页面半透明防伪水印**：背景斜向平铺微透明文字水印（包含当前系统名称与核验时间戳）。
+  * **核验溯源二维码**：手机扫码可直接在移动端重现当前核验结果页。
+  * **底部操作栏**：
+    * `返回查询页` 按钮（Primary Blue）
+    * `打印证明 / 导出 PDF` 按钮（可选，支持标准排版打印）
+
+---
+
+## 5. 数据库模型设计 (Data Schema)
+
+### 5.1 学历证书主表 `education_records`
+| 字段名 | 类型 | 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | Integer | PK, AutoIncrement | 自增主键 ID |
+| `name` | Varchar(64) | Not Null, Index | 姓名（查询要素 1） |
+| `id_card` | Varchar(32) | Not Null, Index | 证件号码/身份证（查询要素 2） |
+| `certificate_no` | Varchar(64) | Not Null, Unique, Index | 证书编号（查询要素 3，全局唯一） |
+| `gender` | Varchar(10) | Nullable | 性别（男/女） |
+| `birth_date` | Varchar(20) | Nullable | 出生日期（YYYY-MM-DD） |
+| `institution_name`| Varchar(128) | Not Null | 院校名称/发证机构 |
+| `major` | Varchar(128) | Nullable | 专业名称/工种职业 |
+| `education_level` | Varchar(32) | Nullable | 学历层次/技能等级（大专/本科/硕士等） |
+| `study_type` | Varchar(32) | Nullable | 学习形式（普通全日制/成人教育等） |
+| `admission_date` | Varchar(20) | Nullable | 入学日期（YYYY-MM-DD） |
+| `graduation_date` | Varchar(20) | Nullable | 毕业日期/发证日期（YYYY-MM-DD） |
+| `conclusion` | Varchar(32) | Nullable | 毕（结）业结论（毕业/结业/合格） |
+| `photo_url` | Varchar(255) | Nullable | 证书电子证件照存储路径/URL |
+| `status` | SmallInt | Default 1 | 状态：1-有效，0-作废已撤销 |
+| `remark` | Text | Nullable | 内部审核备注 |
+| `created_at` | DateTime | Default Now | 录入时间 |
+| `updated_at` | DateTime | Default Now | 更新时间 |
+
+*联合索引设计*：
+* `idx_search_three_factors`：建立 `(certificate_no, name, id_card)` 复合索引，使得三要素精确查询达到索引覆盖级别（毫秒级瞬时命中）。
+
+### 5.2 系统管理员表 `admin_users`
+| 字段名 | 类型 | 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | Integer | PK, AutoIncrement | 主键 ID |
+| `username` | Varchar(64) | Unique, Not Null | 管理员用户名 |
+| `password_hash` | Varchar(255) | Not Null | Bcrypt 加密哈希密码 |
+| `role` | Varchar(32) | Default 'admin' | 角色（super_admin / admin / operator） |
+| `is_active` | Boolean | Default True | 是否启用 |
+| `last_login_at` | DateTime | Nullable | 最后登录时间 |
+
+### 5.3 核验访问日志表 `query_logs`
+| 字段名 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | BigInt | 自增主键 |
+| `query_name` | Varchar(64) | 查询输入的姓名 |
+| `query_id_card_mask`| Varchar(32) | 查询身份证（脱敏记录，符合个保法） |
+| `query_cert_no` | Varchar(64) | 查询输入的证书编号 |
+| `is_matched` | Boolean | 是否命中匹配到有效证书 |
+| `client_ip` | Varchar(64) | 请求客户端真实 IP |
+| `user_agent` | Varchar(255)| 客户端请求 User-Agent |
+| `created_at` | DateTime | 查询时间戳 |
+
+### 5.4 系统配置表 `system_configs`
+存储可动态维护的系统参数：
+* `system_title`：系统名称（如：技能人才评价证书全国查询系统）
+* `system_subtitle`：副标题/英文名
+* `footer_text`：底部版权与咨询电话
+* `query_notice`：查询须知提示文字
+* `rate_limit_per_minute`：单 IP 访问频率上限阈值
+
+---
+
+## 6. 系统安全性与数据合规设计
+
+1. **三要素严格闭环校验（防批量枚举）**：
+   * 系统严禁开放仅凭姓名或仅凭身份证的“模糊搜索”功能。
+   * 必须 `姓名 + 证件号 + 证书编号` 三者完全一致才返回详情。任何一项不符均返回统一文案：“未查询到符合条件的证书信息，请检查查询条件后重试”，不向外部透露哪个字段不匹配。
+2. **敏感个人信息脱敏保护**：
+   * 身份证号码在前端展示时执行脱敏（保留前 6 位与后 4 位，中间 8 位使用 `********` 替代）。
+3. **接口防刷与防爬虫机制（Anti-Scraping）**：
+   * 基于内存/令牌桶算法（Token Bucket）限制单 IP 访问频次（如 1 分钟最多查询 20 次）。
+   * 频繁失败时动态激活图片/字符验证码，阻断全自动爬虫脚本。
+4. **管理后台安全加固**：
+   * 密码采用 Bcrypt/Argon2 强哈希存储，杜绝明文与简易 MD5。
+   * API 接口采用 JWT 签名鉴权，Token 过期机制。
+   * 导入 Excel 时进行大小与扩展名双重安全限制，过滤恶意的宏代码与超长字符串。
+
+---
+
+## 7. 部署与运维策略
+
+### 7.1 单机极简部署（极速落地）
+* 运行依赖仅需 Python 3.10+。
+* 数据库使用本地单一 `data/education.db` 文件，方便运维人员备份（直接复制或定时打压缩包）。
+* 使用 Uvicorn + Systemd 作为守护进程自启动。
+
+### 7.2 Docker 容器化方案（生产推荐）
+* 提供标准 `Dockerfile` 与 `docker-compose.yml`。
+* 包含服务容器与数据持久化目录映射：
+  * `./data` -> 挂载数据库文件与静态上传图片
+  * `./logs` -> 挂载系统与访问日志
+* 前置配置 Nginx 作为反向代理并配置 HTTPS 证书。
+
+---
+
+## 8. 开会讨论关注点与决议事项 (Meeting Checklist)
+
+在方案评审会议上，建议重点讨论以下几点并形成最终结论：
+
+- [ ] **1. 业务字段确认**：除参考站现有的字段（姓名、身份证、证书号、工种/专业、等级/学历、发证日期等）外，是否需要增加“毕结业证书电子照片”、“主考院校”、“学制年限”等扩展字段？
+- [ ] **2. 系统名称与主题色**：系统对外展示的权威名称（例如是“技能证书”还是“高等学历/研修学历”？），主色调是否沿用原站的经典工信/政务蓝风格（`#003366` + `#2F90C5`）？
+- [ ] **3. Excel 导入模板规范**：是否需要为业务人员提供标准 Excel 模板，以及重复证书编号是选择“跳过覆盖”还是“更新覆盖”？
+- [ ] **4. 部署环境与域名准备**：确认最终部署的主机配置（操作系统、是否有公网 IP、域名备案与 SSL 证书情况）。
+
+---
+
+## 9. 项目推进排期建议 (4周交付计划)
+
+| 阶段 | 周期 | 核心工作内容 | 交付成果物 |
+| :--- | :--- | :--- | :--- |
+| **第一阶段：需求冻结与框架搭建** | 第 1 周 | 确认数据字典、初始化 FastAPI 核心工程、建立 SQLite/MySQL 模型迁移脚本 | 基础脚手架代码与数据库表结构 |
+| **第二阶段：前台核验与视觉还原** | 第 2 周 | 1:1 精确复刻参考站查询首页与卡片结果页、自适应测试、三要素匹配逻辑 | 公众端完整查询与展示页面 |
+| **第三阶段：后台管理与 Excel 导入** | 第 3 周 | 开发管理员后台、集成 openpyxl 实现模板下载与批量导入导出、增删改查 | 完整管理控制台功能 |
+| **第四阶段：安全加固与部署上线** | 第 4 周 | 接入防刷限流、防伪水印、二维码生成、Docker 打包测试、上线试运行 | 生产镜像、部署手册与使用说明书 |
