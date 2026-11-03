@@ -1,0 +1,85 @@
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from app.routers.admin import router
+from app.database import get_db
+from app.seed import init_database
+from app.models import AdminUser, EducationRecord
+
+def test_admin_login_and_access(db_session):
+    init_database(db_session)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    client = TestClient(app)
+    # 1. 未登录访问后台应被拦截 401
+    res_unauth = client.get("/admin/dashboard")
+    assert res_unauth.status_code == 401
+
+    # 2. 登录成功获取 cookie (不自动跟随后续重定向，校验 302 及 Set-Cookie)
+    login_res = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    assert login_res.status_code == 302
+    assert "admin_token" in login_res.cookies
+
+    # 3. 携带 Cookie 访问 Dashboard
+    client.cookies.set("admin_token", login_res.cookies["admin_token"])
+    res_dash = client.get("/admin/dashboard")
+    assert res_dash.status_code == 200
+    assert "学历核验管理控制台" in res_dash.text
+
+def test_admin_login_lockout_on_failed_attempts(db_session):
+    init_database(db_session)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    client = TestClient(app)
+    for _ in range(5):
+        res = client.post("/admin/login", data={"username": "admin", "password": "WRONG_PASSWORD"}, follow_redirects=False)
+        assert res.status_code == 400
+
+    admin = db_session.query(AdminUser).filter_by(username="admin").first()
+    assert admin.failed_attempts >= 5
+    assert admin.locked_until is not None
+
+    # 第 6 次应直接提示账号锁定
+    res_locked = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    assert res_locked.status_code == 400
+    assert "锁定" in res_locked.text
+
+def test_admin_certificate_crud(db_session):
+    init_database(db_session)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+    login_res = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    client.cookies.set("admin_token", login_res.cookies["admin_token"])
+
+    # 1. 创建单条证书
+    create_res = client.post("/admin/records", data={
+        "name": "单条测试",
+        "id_card": "110101199001019999",
+        "certificate_no": "CERT_SINGLE_001",
+        "institution_name": "清华大学",
+        "major": "人工智能",
+        "education_level": "硕士",
+        "study_type": "全日制"
+    })
+    assert create_res.status_code == 200
+    data = create_res.json()
+    record_id = data["id"]
+
+    # 2. 状态切换（作废软删除 status=0）
+    status_res = client.post(f"/admin/records/{record_id}/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["status"] == 0
+    # 确认数据库中依然完整保留记录（用于防伪审计痕迹不可抵赖）
+    db_rec = db_session.query(EducationRecord).filter_by(id=record_id).first()
+    assert db_rec is not None
+    assert db_rec.status == 0
+
+    # 再次切换生效 (status=1)
+    status_res2 = client.post(f"/admin/records/{record_id}/status")
+    assert status_res2.status_code == 200
+    assert status_res2.json()["status"] == 1

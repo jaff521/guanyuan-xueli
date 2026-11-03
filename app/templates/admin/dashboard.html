@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>管理控制台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .admin-nav { background: #003366; color: #fff; padding: 15px 30px; display: flex; justify-content: space-between; align-items: center; }
+        .admin-nav a { color: #fff; text-decoration: none; margin-left: 20px; font-size: 14px; }
+        .content { max-width: 1200px; margin: 20px auto; padding: 0 20px; }
+        table { width: 100%; border-collapse: collapse; background: #fff; margin-top: 15px; font-size: 13px; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+        th { background: #f4f6f9; color: #333; }
+        .btn-act { padding: 4px 10px; border-radius: 3px; border: none; cursor: pointer; font-size: 12px; color: #fff; }
+        .btn-toggle { background: #ff9800; }
+        .btn-enable { background: #4caf50; }
+    </style>
+</head>
+<body>
+    <div class="admin-nav">
+        <h2>学历核验管理控制台</h2>
+        <div>
+            <span>当前管理员: {{ admin.username }}</span>
+            <a href="/admin/template">下载 Excel 模板</a>
+            <a href="/">查看前台</a>
+        </div>
+    </div>
+    <div class="content">
+        <div style="display: flex; gap: 20px; margin-bottom: 20px;">
+            <!-- 批量导入 -->
+            <div style="flex: 1; background: #fff; padding: 20px; border-radius: 6px;">
+                <h3>批量 Excel 导入 (支持 Upsert 覆盖更新)</h3>
+                <form id="uploadForm" enctype="multipart/form-data" style="margin-top: 10px;">
+                    <input type="file" id="excelFile" name="file" accept=".xlsx" required>
+                    <button type="button" onclick="doUpload()" style="padding: 6px 16px; background: #2196f3; color: #fff; border: none; border-radius: 4px; cursor: pointer;">开始导入</button>
+                </form>
+                <div id="importResult" style="margin-top: 10px; font-size: 13px; color: #333;"></div>
+            </div>
+
+            <!-- 单条录入 -->
+            <div style="flex: 1; background: #fff; padding: 20px; border-radius: 6px;">
+                <h3>单条证书录入</h3>
+                <form id="singleForm" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; font-size: 12px;">
+                    <input type="text" name="name" placeholder="姓名*" required style="padding: 5px;">
+                    <input type="text" name="id_card" placeholder="身份证号*" required style="padding: 5px;">
+                    <input type="text" name="certificate_no" placeholder="证书编号*" required style="padding: 5px;">
+                    <input type="text" name="institution_name" placeholder="院校机构*" required style="padding: 5px;">
+                    <input type="text" name="major" placeholder="专业名称" style="padding: 5px;">
+                    <input type="text" name="education_level" placeholder="层次(本科/大专)" style="padding: 5px;">
+                    <button type="button" onclick="createSingleRecord()" style="grid-column: span 2; padding: 6px; background: #4caf50; color: #fff; border: none; border-radius: 4px; cursor: pointer;">保存单条记录</button>
+                </form>
+                <div id="singleResult" style="margin-top: 5px; font-size: 12px;"></div>
+            </div>
+        </div>
+
+        <h3>已录入学历/证书列表（最新 100 条）</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>编号</th><th>姓名</th><th>证书编号</th><th>院校机构</th><th>专业</th><th>状态</th><th>录入时间</th><th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    <td>{{ r.id }}</td>
+                    <td>{{ r.name }}</td>
+                    <td>{{ r.certificate_no }}</td>
+                    <td>{{ r.institution_name }}</td>
+                    <td>{{ r.major or '—' }}</td>
+                    <td>
+                        {% if r.status == 1 %}
+                        <span style="color: green; font-weight: bold;">有效</span>
+                        {% else %}
+                        <span style="color: red; font-weight: bold;">已作废 (软删除)</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ r.created_at.strftime('%Y-%m-%d') }}</td>
+                    <td>
+                        <button class="btn-act {% if r.status == 1 %}btn-toggle{% else %}btn-enable{% endif %}" onclick="toggleStatus({{ r.id }})">
+                            {% if r.status == 1 %}作废{% else %}重新生效{% endif %}
+                        </button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+    async function doUpload() {
+        const fileInput = document.getElementById('excelFile');
+        if (!fileInput.files.length) return alert('请选择 .xlsx 文件');
+        const formData = new FormData();
+        formData.append('file', fileInput.files[0]);
+        const resDiv = document.getElementById('importResult');
+        resDiv.innerHTML = '正在导入并校验数据，请稍候...';
+        try {
+            const res = await fetch('/admin/import', { method: 'POST', body: formData });
+            const data = await res.json();
+            resDiv.innerHTML = `✅ 导入完成：新增 ${data.created} 条，更新 ${data.updated} 条。` + (data.errors.length ? `<br>⚠️ 错误：${data.errors.join('<br>')}` : '');
+            setTimeout(() => location.reload(), 2000);
+        } catch (e) {
+            resDiv.innerHTML = '❌ 导入失败，请检查网络或文件格式';
+        }
+    }
+
+    async function createSingleRecord() {
+        const form = document.getElementById('singleForm');
+        const formData = new FormData(form);
+        const resDiv = document.getElementById('singleResult');
+        try {
+            const res = await fetch('/admin/records', { method: 'POST', body: formData });
+            if (res.ok) {
+                resDiv.innerHTML = '✅ 录入成功';
+                setTimeout(() => location.reload(), 1000);
+            } else {
+                const err = await res.json();
+                resDiv.innerHTML = `❌ 失败: ${err.detail || '未知错误'}`;
+            }
+        } catch(e) {
+            resDiv.innerHTML = '❌ 网络异常';
+        }
+    }
+
+    async function toggleStatus(id) {
+        if (!confirm('确定要切换该证书的状态吗？')) return;
+        await fetch(`/admin/records/${id}/status`, { method: 'POST' });
+        location.reload();
+    }
+    </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>管理后台登录</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .login-box { max-width: 360px; margin: 100px auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .login-box h3 { text-align: center; margin-bottom: 25px; color: #003366; }
+    </style>
+</head>
+<body style="background: #eef2f5;">
+    <div class="login-box">
+        <h3>后台管理系统</h3>
+        {% if error %}<div style="color: red; font-size: 13px; margin-bottom: 15px; text-align: center;">{{ error }}</div>{% endif %}
+        <form method="POST" action="/admin/login">
+            <div class="form-group"><label>账号：</label><input type="text" name="username" required autocomplete="off"></div>
+            <div class="form-group"><label>密码：</label><input type="password" name="password" required></div>
+            <button class="btn-submit" style="width: 100%; margin-top: 15px;" type="submit">登 录</button>
+        </form>
+    </div>
+</body>
+</html>
