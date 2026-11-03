@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="center">
+    <form class="search-form" action="/query" method="POST">
+        <div id="search_box">
+            <div class="form-group">
+                <label for="name">姓　　名：</label>
+                <input type="text" name="name" id="name" placeholder="请输入你的姓名" required autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label for="id_card">证件号码：</label>
+                <input type="text" name="id_card" id="id_card" placeholder="请输入你的证件号码" required autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label for="certificate_no">证书编号：</label>
+                <input type="text" name="certificate_no" id="certificate_no" placeholder="请输入你的证书编号" required autocomplete="off">
+            </div>
+            <div class="consent-box">
+                <label><input type="checkbox" name="consent" checked required> 我已阅读并同意《隐私政策与个人信息核验须知》</label>
+            </div>
+            <button class="btn-submit" type="submit">提　交</button>
+            <p class="exp">注：请输入姓名、证件号码和证书编号即可查询。</p>
+        </div>
+    </form>
+</div>
+<script src="/static/js/main.js"></script>
+{% endblock %}

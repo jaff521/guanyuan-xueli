@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container">
+    <div class="result-title">
+        <h2>证书查询结果</h2>
+    </div>
+    <div class="info-card">
+        <div class="card-header">证书核验基本信息</div>
+        <div class="card-body">
+            <div class="watermark-overlay">{{ watermark_text }}</div>
+            <div class="info-list">
+                <div class="info-item"><span class="info-label">姓　　名：</span><span class="info-value">{{ record.name }}</span></div>
+                <div class="info-item"><span class="info-label">性　　别：</span><span class="info-value">{{ record.gender or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">出生日期：</span><span class="info-value">{{ record.birth_date or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">证件号码：</span><span class="info-value">{{ masked_id_card }}</span></div>
+                <div class="info-item"><span class="info-label">院校/机构：</span><span class="info-value">{{ record.institution_name }}</span></div>
+                <div class="info-item"><span class="info-label">专业名称：</span><span class="info-value">{{ record.major or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">学历/等级：</span><span class="info-value">{{ record.education_level or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">学习形式：</span><span class="info-value">{{ record.study_type or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">证书编号：</span><span class="info-value" style="font-weight: bold; color: #003366;">{{ record.certificate_no }}</span></div>
+                <div class="info-item"><span class="info-label">毕结结论：</span><span class="info-value" style="color: green; font-weight: bold;">{{ record.conclusion or '合格' }}</span></div>
+                <div class="info-item"><span class="info-label">入学日期：</span><span class="info-value">{{ record.admission_date or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">毕业/发证：</span><span class="info-value">{{ record.graduation_date or '—' }}</span></div>
+                <div class="info-item"><span class="info-label">核验状态：</span><span class="info-value" style="color: green; font-weight: bold;">有效 (已备案)</span></div>
+            </div>
+            
+            {% if qr_code_data %}
+            <div style="text-align: center; margin-top: 20px; border-top: 1px dashed #eee; padding-top: 15px; position: relative; z-index: 2;">
+                <img src="{{ qr_code_data }}" alt="核验二维码" style="width: 120px; height: 120px;">
+                <div style="font-size: 11px; color: #666; margin-top: 5px;">扫码查验官方电子凭证（有效认证中）</div>
+                <div style="font-size: 11px; color: #d9534f; margin-top: 2px;">⚠️ 分享核验链接即授权他人查验本记录</div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <div style="text-align: center; margin-top: 20px;">
+        <a href="/" class="btn-back">返回查询页</a>
+        <button onclick="window.print()" class="btn-back" style="background: #4caf50; margin-left: 10px; cursor: pointer;">打印证明</button>
+    </div>
+</div>
+{% endblock %}
