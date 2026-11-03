@@ -2,7 +2,7 @@
 
 > **项目名称**：学历证书全国核验查询系统  
 > **设计对标**：[参考站点（技能人才评价证书全国查询系统）](http://wdpxxx.wmnr.cn/)  
-> **文档版本**：v1.3.0 (完善密码学风险、时序盲化、合规体系与运维加固)  
+> **文档版本**：v1.4.0 (统一鉴权口径、剔除冗余索引、软删除规范、WAL安全备份与合规加固)  
 > **编制日期**：2026-11-03  
 > **适用场景**：团队内部技术方案评审、产品/业务需求确认、开会决策讨论  
 
@@ -19,9 +19,9 @@
    - 实现**三要素精确匹配**（姓名 + 证件号码 + 证书编号），严防数据撞库遍历。
    - 结果呈现采用**标准卡片式双列流式布局**，支持防伪水印、二维码溯源、以及一键打印/导出证明文件。
 2. **后台管理端**：
-   - 证书数据全生命周期管理（新增、修改、作废、删除）。
-   - 提供**Excel 批量导入/导出**，支持数万条数据的快速录入与容错校验。
-   - 具备完备的管理员鉴权与查询访问审计日志，支持请求频控与人机验证。
+   - 证书数据全生命周期管理（单条录入、编辑修改、状态作废/生效）。为确保审计痕迹不可抵赖与防伪追溯，系统全面实行软删除（作废即 `status=0`），物理数据库禁止硬删除 DELETE 操作。
+   - 提供**Excel 批量导入/导出**（含导出审计），支持数万条数据的快速录入与容错校验。
+   - 具备完备的管理员鉴权（基于 HttpOnly Secure Cookie 的 JWT 认证）与查询访问审计日志，支持请求频控与人机验证。
 3. **架构与运维指标**：
    - **轻量低耦合**：支持单机单进程极简部署，亦支持 Docker 容器化快速编排。
    - **高性能响应**：目标为单次核验 P95 响应时间 < 100ms（目标值，上线前需压测验证）；Excel 导入目标支持万级记录（待压测）。
@@ -51,13 +51,13 @@ flowchart TD
 ### 2.2 管理员运维与数据入库流程
 ```mermaid
 flowchart TD
-    AdminLogin([管理员安全登录]) --> TokenAuth{Token/Session 鉴权}
+    AdminLogin([管理员安全登录]) --> TokenAuth{HttpOnly Cookie JWT 鉴权}
     TokenAuth -- 失败 --> LoginErr[拒绝访问]
     TokenAuth -- 成功 --> AdminDash[管理控制台 Dashboard]
     
     AdminDash --> BatchImport[1. 批量 Excel 数据导入]
-    AdminDash --> ManualCRUD[2. 单条录入 / 修改 / 状态作废]
-    AdminDash --> AuditLog[3. 查询日志监控与审计]
+    AdminDash --> ManualCRUD[2. 单条录入 / 修改 / 状态作废 (禁止物理删除)]
+    AdminDash --> AuditLog[3. 查询与导出日志审计]
     AdminDash --> SysConfig[4. 系统标题与全局参数配置]
     
     BatchImport --> UploadXLSX[上传标准 .xlsx 文件]
@@ -84,14 +84,14 @@ graph TB
     subgraph GatewayLayer [接入与安全层 Gateway & Security]
         Nginx[Nginx 反向代理 / SSL 终止]
         RateLimiter[IP 频控 / Rate Limiter]
-        WAF[防 SQL 注入 / XSS 过滤]
+        AppFilter[应用层安全过滤 (参数绑定 + 模板转义)]
     end
 
     subgraph ServiceLayer [业务与核心服务层 Core API Service]
         FastAPI[FastAPI 异步核心引擎]
         QueryService[精确核验服务]
         ImportService[Excel 解析引擎 openpyxl]
-        AuthService[JWT 鉴权 / RBAC 权限控制]
+        AuthService[HttpOnly Cookie JWT 鉴权 / RBAC]
         AuditService[异步日志审计]
     end
 
@@ -173,29 +173,29 @@ graph TB
 | 字段名 | 类型 | 约束 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `id` | Integer | PK, AutoIncrement | 自增主键 ID |
-| `name` | Varchar(64) | Not Null, Index | 姓名（查询要素 1） |
-| `id_card_hash` | Varchar(64) | Not Null, Index | 证件号码 HMAC-SHA256 哈希（查询要素 2，用于比对） |
-| `id_card_enc` | Varchar(255) | Not Null | 证件号码 AES-GCM 密文（仅后台授权查看/导出时解密） |
-| `certificate_no` | Varchar(64) | Not Null, Unique, Index | 证书编号（查询要素 3，全局唯一） |
+| `name` | Varchar(64) | Not Null | 姓名（查询要素 1，在单行命中后内存比对） |
+| `id_card_hash` | Varchar(64) | Not Null | 证件号码 HMAC-SHA256 哈希（查询要素 2，在单行命中后内存盲比对） |
+| `id_card_enc` | Varchar(255) | Not Null | 证件号码 AES-256-GCM 密文（仅后台二次授权查看/导出时解密） |
+| `certificate_no` | Varchar(64) | Not Null, Unique, Index | 证书编号（查询要素 3，全局唯一索引起始命中点） |
 | `gender` | Varchar(10) | Nullable | 性别（男/女） |
-| `birth_date` | Varchar(20) | Nullable | 出生日期（YYYY-MM-DD） |
+| `birth_date` | String(10) | Nullable | 出生日期（标准 ISO 格式 YYYY-MM-DD） |
 | `institution_name`| Varchar(128) | Not Null | 院校名称/发证机构 |
 | `major` | Varchar(128) | Nullable | 专业名称/工种职业 |
 | `education_level` | Varchar(32) | Nullable | 学历层次/技能等级（大专/本科/硕士等） |
 | `study_type` | Varchar(32) | Nullable | 学习形式（普通全日制/成人教育等） |
 | `duration_years` | Varchar(16) | Nullable | 学制年限（预留字段，如“3年”、“4年”） |
 | `examining_body` | Varchar(128) | Nullable | 主考/评定机构（预留扩展字段） |
-| `admission_date` | Varchar(20) | Nullable | 入学日期（YYYY-MM-DD） |
-| `graduation_date` | Varchar(20) | Nullable | 毕业日期/发证日期（YYYY-MM-DD） |
+| `admission_date` | String(10) | Nullable | 入学日期（标准 ISO 格式 YYYY-MM-DD） |
+| `graduation_date` | String(10) | Nullable | 毕业日期/发证日期（标准 ISO 格式 YYYY-MM-DD） |
 | `conclusion` | Varchar(32) | Nullable | 毕（结）业结论（毕业/结业/合格） |
 | `photo_url` | Varchar(255) | Nullable | 证书电子证件照存储路径/URL |
-| `status` | SmallInt | Default 1 | 状态：1-有效，0-作废已撤销 |
+| `status` | SmallInt | Default 1 | 状态：1-有效，0-作废已撤销（全面软删除，严禁物理删除以保留不可篡改审计证据） |
 | `remark` | Text | Nullable | 内部审核备注 |
 | `created_at` | DateTime | Default Now | 录入时间 |
 | `updated_at` | DateTime | Default Now | 更新时间 |
 
-*索引设计*：
-* `certificate_no` 唯一索引即可将三要素查询收敛到单行：先按证书编号精确命中，再在应用层比对姓名与 `id_card_hash`，无需再建复合索引。
+*索引设计（死索引剔除与极速查询）*：
+* 仅保留 `certificate_no` 唯一索引：公众核验与二维码直通均先由 `certificate_no` 索引直接收敛定位到单行记录，姓名与 `id_card_hash` 均由应用层内存常量时间比对（`hmac.compare_digest`），因此 `name` 与 `id_card_hash` 上的单列或复合索引均为无用的死索引，已予以剔除，同时提升高频批量导入的写入性能。
 * 生产环境若存在并发写入（批量导入），SQLite 需开启 WAL 模式（`PRAGMA journal_mode=WAL`）缓解读写互斥；若写入与查询均高频，直接切换 MySQL 以避免单写者锁阻塞 P95 响应目标。
 
 ### 5.2 系统管理员表 `admin_users`
@@ -203,24 +203,30 @@ graph TB
 | :--- | :--- | :--- | :--- |
 | `id` | Integer | PK, AutoIncrement | 主键 ID |
 | `username` | Varchar(64) | Unique, Not Null | 管理员用户名 |
-| `password_hash` | Varchar(255) | Not Null | Bcrypt 加密哈希密码 |
+| `password_hash` | Varchar(255) | Not Null | Argon2id (默认推荐) / Bcrypt (兼容后备) 加密哈希密码 |
 | `role` | Varchar(32) | Default 'admin' | 角色（super_admin / admin / operator） |
 | `is_active` | Boolean | Default True | 是否启用 |
+| `failed_attempts` | Integer | Default 0 | 连续登录失败次数计数器 |
+| `locked_until` | DateTime | Nullable | 账号临时锁定截止时间 |
 | `last_login_at` | DateTime | Nullable | 最后登录时间 |
 
-### 5.3 核验访问日志表 `query_logs`
+### 5.3 核验与操作审计日志表 `query_logs`
 | 字段名 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | BigInt | 自增主键 |
-| `query_name_mask` | Varchar(64) | 查询输入的姓名（脱敏，如“张*”） |
+| `log_type` | Varchar(32) | 日志类型：'public_query'（公众查验）/ 'admin_export'（管理员导出敏感数据） |
+| `query_name_mask` | Varchar(64) | 查询输入的姓名（脱敏，如“张*”）或操作管理员用户名 |
 | `query_id_card_mask`| Varchar(32) | 查询证件号（脱敏记录，符合个保法） |
-| `query_cert_no` | Varchar(64) | 查询输入的证书编号 |
+| `query_cert_no` | Varchar(64) | 查询输入的证书编号或导出批次说明 |
 | `is_matched` | Boolean | 是否命中匹配到有效证书 |
+| `export_count` | Integer | 若为导出日志，记录导出的敏感数据总条数 |
 | `client_ip` | Varchar(64) | 请求客户端真实 IP |
 | `user_agent` | Varchar(255)| 客户端请求 User-Agent |
-| `created_at` | DateTime | 查询时间戳 |
+| `created_at` | DateTime | 查询/操作时间戳 |
 
-*脱敏补充*：`query_cert_no` 若经评估亦属敏感凭证（部分业务场景视证书编号为身份凭证），应按编号规则做部分脱敏（保留首尾若干位）后再落库；是否脱敏需在评审会确认。
+*脱敏与二次授权补充*：
+* `query_cert_no` 若经评估亦属敏感凭证（部分业务场景视证书编号为身份凭证），应按编号规则做部分脱敏（保留首尾若干位）后再落库；是否脱敏需在评审会确认。
+* **Excel 导出高危防护**：后台导出含明文身份证的操作必须经由具备超管权限的管理员二次密码确认，并在 `query_logs` 中记录专属审计日志（操作人、时间、导出记录条数、导出原因），严防内鬼批量拖库。
 
 ### 5.4 系统配置表 `system_configs`
 存储可动态维护的系统参数：
@@ -270,13 +276,13 @@ graph TD
    * 无论因“无此证书”、“姓名不符”、“身份证号不匹配”或“格式不合规”，系统对外一律返回统一提示：`“未查询到符合条件的证书信息，请检查查询条件后重试”`，绝不向攻击者透露具体不匹配字段。
 3. **分级限流与动态熔断（Rate Limiting & Dynamic Captcha）**：
    * **L1 令牌桶限流**：单 IP 每分钟最多发起 20 次查询请求，超出则直接返回 `429 Too Many Requests`。
-   * **L2 失败计数熔断**：单 IP 连续查询失败达到 3 次，系统立即强制弹出人机滑块/图形验证码；若连续失败达 10 次，触发临时封禁（该 IP 拦截 15 分钟），阻断全自动批量碰撞工具。
+   * **L2 失败计数熔断**：**失败计数判定口径明确**——凡触发“三要素核验不匹配（查无此证）”或“参数白名单格式校验失败”，均计为 1 次失败。单 IP 连续失败达到 3 次，系统立即强制弹出人机滑块/图形验证码；若连续失败达 10 次，触发临时封禁（该 IP 拦截 15 分钟），阻断全自动批量碰撞工具。
    * **真实 IP 信任链**：限流、封禁与审计均依赖真实客户端 IP。Nginx 需配置 `proxy_set_header X-Real-IP $remote_addr;` 等正确透传，且应用层**仅信任来自本机 Nginx 回环地址的 `X-Forwarded-For`**，否则攻击者可伪造该头绕过频控与封禁。
 
-### 6.2 注入类漏洞防护 (SQLi, NoSQLi & SSTI)
+### 6.2 注入类漏洞防护 (SQLi & SSTI)
 1. **全链路参数化查询（ORM Parameter Binding）**：
-   * 核心业务严禁拼接原始 SQL 语句，所有数据交互严格经由 SQLAlchemy 2.0 ORM 参数绑定执行，从根源消除 SQL 注入（SQLi）隐患。
-2. **Pydantic 严格输入白名单清洗**：
+   * 系统采用标准关系型数据库（SQLite/MySQL），无 NoSQL 场景。核心业务严禁拼接原始 SQL 语句，所有数据交互严格经由 SQLAlchemy 2.0 ORM 参数绑定执行，从根源消除 SQL 注入（SQLi）隐患。
+2. **Pydantic 严格输入白名单清洗与服务端模板防注入 (SSTI 防护)**：
    * `name`：限制长度 1~50 字符，正则白名单校验（仅允许中文汉字、少数民族间隔符 `·`、标准英文字符），过滤特殊控制符与 SQL/HTML 关键字。
    * `id_card`：自动去除前后空格，严格校验 18 位身份证校验码规则或护照格式，长度限制 1~30 字符。
    * `certificate_no`：仅允许字母、数字及下划线短横线，长度限制 6~64 字符，非法格式直接在进入数据库前拒止。
@@ -292,11 +298,11 @@ graph TD
 
 ### 6.4 跨站请求伪造 (CSRF) 与会话认证安全
 1. **管理后台 Cookie 安全基线**：
-   * 管理员认证 Token 存储于 Cookie 中，并强制启用 `HttpOnly; Secure; SameSite=Strict` 标头，完全切断前端 JavaScript 读取 Cookie 的途径（防 XSS 盗取 Token）。
-2. **CSRF 双重 Token 验证机制**：
-   * 所有管理后台的非幂等修改接口（POST / PUT / DELETE）均强制校验 CSRF Token，防范钓鱼网站诱导管理员触发非自愿操作。
-3. **暴力破解防护与账户锁定**：
-   * 采用 Argon2id / Bcrypt 算法（Cost=12+）加盐散列存储管理员密码。
+   * 管理员认证 Token 统一采用 **JWT 存储于 Cookie** 中，并强制启用 `HttpOnly; Secure; SameSite=Strict` 标头（绝不存放在 localStorage 中），完全切断前端 JavaScript 读取 Cookie 的途径（防 XSS 盗取 Token）。
+2. **CSRF 双重防护机制**：
+   * 依赖 `SameSite=Strict` 阻断绝大部分跨站请求；后台高危接口（POST / PUT）辅以 CSRF Token 校验，防范钓鱼网站诱导管理员触发非自愿操作。
+3. **密码哈希规范与暴力破解防护**：
+   * 密码哈希采用现代抗 GPU 破解的 **Argon2id** 算法（标准推荐参数：内存开销 `memory_cost=65536` 即 64MB，迭代轮数 `time_cost=3`，并行线程数 `parallelism=4`）；保留 **Bcrypt (Cost=12)** 作为后备兼容，彻底淘汰简易 MD5 与明文。
    * 后台登录接口加入防爆破计数器：15 分钟内连续输错密码 5 次，该管理员账号自动锁定 30 分钟，并记录安全告警日志。
 
 ### 6.5 文件上传漏洞与 Excel 炸弹防御 (File Upload & Decompression Bomb)
@@ -338,9 +344,14 @@ graph TD
 
 ## 7. 部署与运维策略
 
-### 7.1 单机极简部署（极速落地）
+### 7.1 单机极简部署与可靠备份策略
 * 运行依赖仅需 Python 3.10+。
-* 数据库使用本地单一 `data/education.db` 文件，方便运维人员备份（直接复制或定时打压缩包）。
+* 数据库使用本地单一 `data/education.db` 文件。
+* **WAL 模式下的安全热备份（防丢数据）**：由于开启了 SQLite WAL 模式，已提交事务可能暂存在 `-wal` 和 `-shm` 文件中，**直接复制单个 `.db` 文件会导致数据损坏或丢失最新提交**。正确备份方案必须执行：
+  ```bash
+  sqlite3 data/education.db ".backup 'data/backup_$(date +%Y%m%d_%H%M%S).db'"
+  ```
+  或在执行文件复制前执行 `PRAGMA wal_checkpoint(TRUNCATE)` 强制刷盘归零，并同时打包 `.db`, `.db-wal`, `.db-shm`。
 * **开箱初始化 Seed 机制**：系统首次启动或执行 `python -m app.init_db` 时，自动检测并初始化数据库结构，若不存在管理员账号则自动创建初始超级管理员账号（可通过环境变量 `ADMIN_USER` / `ADMIN_PASSWORD` 指定，默认引导修改强密码）。
 * 使用 Uvicorn + Systemd 作为守护进程自启动。
 
@@ -363,6 +374,7 @@ graph TD
 - [ ] **3. Excel 导入模板与覆盖策略**：默认采用以“证书编号”为唯一键的 Upsert 模式（已存在则覆盖更新，不存在则新增插入，并返回导入统计报告）。如需严格防止误覆盖，可选择“遇重复跳过报错”模式。
 - [ ] **4. 部署环境与域名准备**：确认最终部署的主机配置（操作系统、是否有公网 IP、域名备案与 SSL 证书情况）。
 - [ ] **5. 合规与等保**：确认是否需要等保定级备案（建议二级/三级）、隐私政策与单独同意、数据存储地域与日志留存周期要求。
+- [ ] **6. 证书作废与补换证编号复用规则**：当证书被作废（`status=0`）后，若发生补证或信息更正，是否允许复用原证书编号？由于当前数据表设定了 `certificate_no` 全局唯一索引，若允许复用，需在设计上变更为“业务逻辑复合唯一 (certificate_no + status=1)”或采用“原编号_v2”版次规则。
 
 ---
 

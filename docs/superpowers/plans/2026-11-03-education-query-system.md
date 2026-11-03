@@ -100,7 +100,8 @@ pydantic-settings>=2.2.0,<3.0.0
 jinja2>=3.1.3,<4.0.0
 python-multipart>=0.0.9,<1.0.0
 cryptography>=42.0.0,<43.0.0
-passlib[bcrypt]>=1.7.4,<2.0.0
+passlib[bcrypt,argon2]>=1.7.4,<2.0.0
+argon2-cffi>=23.1.0,<24.0.0
 pyjwt>=2.8.0,<3.0.0
 openpyxl>=3.1.2,<4.0.0
 pillow>=10.2.0,<11.0.0
@@ -299,23 +300,23 @@ class EducationRecord(Base):
     __tablename__ = "education_records"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    name = Column(String(64), nullable=False, index=True)
-    id_card_hash = Column(String(64), nullable=False, index=True)  # HMAC-SHA256 盲比对
-    id_card_enc = Column(String(255), nullable=False)               # AES-GCM 密文
-    certificate_no = Column(String(64), unique=True, nullable=False, index=True)
+    name = Column(String(64), nullable=False)                         # 在证书编号单行命中后内存比对，无需死索引
+    id_card_hash = Column(String(64), nullable=False)                 # HMAC-SHA256 盲哈希（内存比对，无需死索引）
+    id_card_enc = Column(String(255), nullable=False)                # AES-256-GCM 密文
+    certificate_no = Column(String(64), unique=True, nullable=False, index=True) # 唯一索引起始定位点
     gender = Column(String(10), nullable=True)
-    birth_date = Column(String(20), nullable=True)
+    birth_date = Column(String(10), nullable=True)                   # YYYY-MM-DD
     institution_name = Column(String(128), nullable=False)
     major = Column(String(128), nullable=True)
     education_level = Column(String(32), nullable=True)
     study_type = Column(String(32), nullable=True)
     duration_years = Column(String(16), nullable=True)
     examining_body = Column(String(128), nullable=True)
-    admission_date = Column(String(20), nullable=True)
-    graduation_date = Column(String(20), nullable=True)
+    admission_date = Column(String(10), nullable=True)                # YYYY-MM-DD
+    graduation_date = Column(String(10), nullable=True)               # YYYY-MM-DD
     conclusion = Column(String(32), nullable=True)
     photo_url = Column(String(255), nullable=True)
-    status = Column(SmallInteger, default=1, nullable=False)  # 1: 有效, 0: 作废
+    status = Column(SmallInteger, default=1, nullable=False)         # 1: 有效, 0: 作废软删除（全面软删除，禁止物理删除）
     remark = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -325,7 +326,7 @@ class AdminUser(Base):
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     username = Column(String(64), unique=True, nullable=False, index=True)
-    password_hash = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=False)               # Argon2id / Bcrypt
     role = Column(String(32), default="admin", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     failed_attempts = Column(Integer, default=0, nullable=False)
@@ -337,10 +338,12 @@ class QueryLog(Base):
     __tablename__ = "query_logs"
 
     id = Column(BigInt, primary_key=True, index=True, autoincrement=True)
+    log_type = Column(String(32), default="public_query", nullable=False) # 'public_query' / 'admin_export'
     query_name_mask = Column(String(64), nullable=False)
     query_id_card_mask = Column(String(32), nullable=False)
     query_cert_no = Column(String(64), nullable=False)
     is_matched = Column(Boolean, nullable=False)
+    export_count = Column(Integer, default=0, nullable=False)
     client_ip = Column(String(64), nullable=False)
     user_agent = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -445,7 +448,15 @@ import jwt
 from app.config import get_settings
 
 settings = get_settings()
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Argon2id 主力（抗 GPU 爆破），Bcrypt 兼容兜底
+pwd_context = CryptContext(
+    schemes=["argon2", "bcrypt"],
+    deprecated="auto",
+    argon2__memory_cost=65536,  # 64MB
+    argon2__time_cost=3,        # 3 iterations
+    argon2__parallelism=4,      # 4 threads
+    bcrypt__rounds=12
+)
 
 # 1. 身份证 HMAC 盲哈希（抗枚举撞库）
 def hash_id_card(id_card: str) -> str:
@@ -1620,15 +1631,14 @@ def test_admin_certificate_crud(db_session):
     data = create_res.json()
     record_id = data["id"]
 
-    # 2. 状态切换（作废）
+    # 2. 状态切换（作废软删除）
     status_res = client.post(f"/admin/records/{record_id}/status", cookies=cookies)
     assert status_res.status_code == 200
     assert status_res.json()["status"] == 0
-
-    # 3. 删除记录
-    del_res = client.post(f"/admin/records/{record_id}/delete", cookies=cookies)
-    assert del_res.status_code == 200
-    assert db_session.query(EducationRecord).filter_by(id=record_id).first() is None
+    # 确认数据库中依然完整保留记录（用于防伪审计痕迹不可抵赖）
+    db_rec = db_session.query(EducationRecord).filter_by(id=record_id).first()
+    assert db_rec is not None
+    assert db_rec.status == 0
 ```
 
 - [ ] **Step 2: 运行测试以确认失败**
@@ -1636,7 +1646,7 @@ def test_admin_certificate_crud(db_session):
 Run: `pytest tests/test_admin_routes.py -v`  
 Expected: FAIL (ModuleNotFoundError: No module named 'app.routers.admin')
 
-- [ ] **Step 3: 编写后台登录与完整 CRUD 接口实现**
+- [ ] **Step 3: 编写后台登录与完整 CRUD 接口实现（软删除规范）**
 
 ```python
 # app/routers/admin.py
@@ -1780,7 +1790,7 @@ async def create_single_record(
     db.refresh(record)
     return {"id": record.id, "certificate_no": record.certificate_no}
 
-# 状态切换（有效 1 / 作废 0）
+# 状态切换（有效 1 / 作废 0，软删除机制）
 @router.post("/records/{record_id}/status")
 async def toggle_record_status(
     record_id: int,
@@ -1793,20 +1803,6 @@ async def toggle_record_status(
     rec.status = 0 if rec.status == 1 else 1
     db.commit()
     return {"id": rec.id, "status": rec.status}
-
-# 删除记录
-@router.post("/records/{record_id}/delete")
-async def delete_record(
-    record_id: int,
-    admin: AdminUser = Depends(get_current_admin),
-    db: Session = Depends(get_db)
-):
-    rec = db.query(EducationRecord).filter_by(id=record_id).first()
-    if not rec:
-        raise HTTPException(status_code=404, detail="记录不存在")
-    db.delete(rec)
-    db.commit()
-    return {"detail": "已删除"}
 
 @router.get("/template")
 async def download_template(admin: AdminUser = Depends(get_current_admin)):
