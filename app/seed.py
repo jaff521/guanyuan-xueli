@@ -2,7 +2,7 @@ import os
 from sqlalchemy.orm import Session
 from app.models import AdminUser, SystemConfig
 from app.security import get_password_hash
-from app.config import get_settings
+from app.config import get_settings, DEFAULT_ADMIN_PASSWORD
 
 settings = get_settings()
 
@@ -16,7 +16,7 @@ DEFAULT_CONFIGS = {
 
 def init_database(db: Session) -> None:
     admin_user = os.getenv("ADMIN_USER", "admin")
-    admin_pass = os.getenv("ADMIN_PASSWORD", "Admin@2026!ChangeMe")
+    admin_pass = os.getenv("ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD)
 
     existing_admin = db.query(AdminUser).filter_by(username=admin_user).first()
     if not existing_admin:

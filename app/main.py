@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from app.config import get_settings
+from app.config import get_settings, validate_production_settings
 from app.database import Base, engine, SessionLocal
 from app.seed import init_database
 from app.middleware import SecurityHeadersMiddleware, RateLimitMiddleware
@@ -19,6 +19,11 @@ app = FastAPI(
     redoc_url=None
 )
 
+# 生产启动前安全校验（密钥/管理员密码 fail-fast）
+@app.on_event("startup")
+async def startup_validate():
+    validate_production_settings()
+
 # 挂载中间件
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware)
@@ -30,4 +35,5 @@ app.include_router(admin.router)
 
 if __name__ == "__main__":
     import uvicorn
+    validate_production_settings()
     uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=settings.DEBUG)

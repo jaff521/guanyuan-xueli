@@ -6,6 +6,7 @@ from app.models import EducationRecord
 from app.security import hash_id_card, encrypt_id_card
 
 MAX_IMPORT_ROWS = 5000
+MAX_IMPORT_SIZE_BYTES = 10 * 1024 * 1024  # 10MB 上传上限（HTTP 层校验）
 
 def generate_excel_template() -> io.BytesIO:
     wb = openpyxl.Workbook()
@@ -87,7 +88,7 @@ def import_education_excel(db: Session, file_bytes: bytes) -> Dict[str, Any]:
             existing.conclusion = conclusion
             existing.duration_years = duration
             existing.examining_body = examining
-            existing.status = 1
+            # 覆盖更新时保留原作废状态，避免批量导入静默“复活”已作废证书
             updated_count += 1
         else:
             rec = EducationRecord(

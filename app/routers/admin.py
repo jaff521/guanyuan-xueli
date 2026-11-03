@@ -1,15 +1,16 @@
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, Request, Form, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, Request, Form, UploadFile, File, Header, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
+import hmac
 import jwt
 from app.database import get_db
 from app.config import get_settings
 from app.models import AdminUser, EducationRecord, QueryLog
-from app.security import verify_password, hash_id_card, encrypt_id_card
-from app.services.excel_service import import_education_excel, generate_excel_template
+from app.security import verify_password, hash_id_card, encrypt_id_card, generate_csrf_token
+from app.services.excel_service import import_education_excel, generate_excel_template, MAX_IMPORT_SIZE_BYTES
 
 router = APIRouter(prefix="/admin")
 templates = Jinja2Templates(directory="app/templates")
@@ -30,6 +31,17 @@ def get_current_admin(request: Request, db: Session = Depends(get_db)) -> AdminU
         raise
     except Exception:
         raise HTTPException(status_code=401, detail="会话失效")
+
+
+def verify_csrf_token(
+    request: Request,
+    x_csrf_token: str = Header(default="", alias="X-CSRF-Token"),
+) -> None:
+    """双重提交 Cookie 校验：请求头 X-CSRF-Token 必须与 csrf_token Cookie 一致。"""
+    cookie_token = request.cookies.get("csrf_token", "")
+    if not cookie_token or not x_csrf_token or not hmac.compare_digest(cookie_token, x_csrf_token):
+        raise HTTPException(status_code=403, detail="CSRF 校验失败，请刷新页面后重试")
+
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
@@ -73,7 +85,8 @@ async def do_login(
         algorithm="HS256"
     )
     res = RedirectResponse(url="/admin/dashboard", status_code=302)
-    res.set_cookie(key="admin_token", value=token, httponly=True, samesite="strict")
+    res.set_cookie(key="admin_token", value=token, httponly=True, samesite="strict", secure=not settings.DEBUG)
+    res.set_cookie(key="csrf_token", value=generate_csrf_token(), httponly=False, samesite="strict", secure=not settings.DEBUG)
     return res
 
 @router.get("/dashboard", response_class=HTMLResponse)
@@ -91,7 +104,7 @@ async def dashboard(
     })
 
 # 单条录入证书
-@router.post("/records")
+@router.post("/records", dependencies=[Depends(verify_csrf_token)])
 async def create_single_record(
     name: str = Form(...),
     id_card: str = Form(...),
@@ -138,7 +151,7 @@ async def create_single_record(
     return {"id": record.id, "certificate_no": record.certificate_no}
 
 # 状态切换（有效 1 / 作废 0，全站统一软删除机制）
-@router.post("/records/{record_id}/status")
+@router.post("/records/{record_id}/status", dependencies=[Depends(verify_csrf_token)])
 async def toggle_record_status(
     record_id: int,
     admin: AdminUser = Depends(get_current_admin),
@@ -160,12 +173,18 @@ async def download_template(admin: AdminUser = Depends(get_current_admin)):
         headers={"Content-Disposition": "attachment; filename=template.xlsx"}
     )
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(verify_csrf_token)])
 async def import_excel(
     file: UploadFile = File(...),
     admin: AdminUser = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    content = await file.read()
+    content = await file.read(MAX_IMPORT_SIZE_BYTES + 1)
+    if len(content) > MAX_IMPORT_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="文件超过 10MB 上限")
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(status_code=415, detail="仅支持 .xlsx 格式文件")
+    if not content.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=400, detail="文件不是有效的 xlsx（ZIP）格式")
     stats = import_education_excel(db, content)
     return stats

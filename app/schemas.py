@@ -17,6 +17,15 @@ class QueryRequestSchema(BaseModel):
             raise ValueError("姓名格式包含非法字符")
         return s
 
+    @field_validator("id_card")
+    @classmethod
+    def validate_id_card(cls, v: str) -> str:
+        s = v.strip()
+        # 仅允许身份证（数字 + 末位 X/x）或护照等字母数字编号，长度 4~30，白名单拒止特殊字符
+        if not re.match(r"^[0-9A-Za-zXx]{4,30}$", s):
+            raise ValueError("证件号码格式无效")
+        return s
+
     @field_validator("certificate_no")
     @classmethod
     def validate_cert(cls, v: str) -> str:

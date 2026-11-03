@@ -33,7 +33,8 @@ def get_client_ip(request: Request) -> str:
     if direct_ip in settings.TRUSTED_PROXIES:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            # 取最右侧条目：Nginx $proxy_add_x_forwarded_for 将真实 IP 追加在末尾，最左侧为客户端可伪造值
+            return forwarded.split(",")[-1].strip()
         real_ip = request.headers.get("x-real-ip")
         if real_ip:
             return real_ip.strip()
@@ -42,6 +43,7 @@ def get_client_ip(request: Request) -> str:
 class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
+        # 进程内内存态限流：仅适用于单 worker 部署；多进程/多实例需外置 Redis 等共享存储
         self.ip_buckets = defaultdict(list)
         self.blocked_ips = {}
 
@@ -50,6 +52,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in ["/query", "/admin/login"] and request.method == "POST":
             client_ip = get_client_ip(request)
             now = time.time()
+
+            # 清理已过期的封禁记录，避免无界增长
+            for ip in [ip for ip, t in self.blocked_ips.items() if now >= t]:
+                del self.blocked_ips[ip]
 
             # 检查熔断封禁
             if client_ip in self.blocked_ips:

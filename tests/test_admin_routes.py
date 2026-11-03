@@ -55,6 +55,8 @@ def test_admin_certificate_crud(db_session):
     client = TestClient(app)
     login_res = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
     client.cookies.set("admin_token", login_res.cookies["admin_token"])
+    client.cookies.set("csrf_token", login_res.cookies["csrf_token"])
+    csrf_headers = {"X-CSRF-Token": login_res.cookies["csrf_token"]}
 
     # 1. 创建单条证书
     create_res = client.post("/admin/records", data={
@@ -65,13 +67,13 @@ def test_admin_certificate_crud(db_session):
         "major": "人工智能",
         "education_level": "硕士",
         "study_type": "全日制"
-    })
+    }, headers=csrf_headers)
     assert create_res.status_code == 200
     data = create_res.json()
     record_id = data["id"]
 
     # 2. 状态切换（作废软删除 status=0）
-    status_res = client.post(f"/admin/records/{record_id}/status")
+    status_res = client.post(f"/admin/records/{record_id}/status", headers=csrf_headers)
     assert status_res.status_code == 200
     assert status_res.json()["status"] == 0
     # 确认数据库中依然完整保留记录（用于防伪审计痕迹不可抵赖）
@@ -80,6 +82,6 @@ def test_admin_certificate_crud(db_session):
     assert db_rec.status == 0
 
     # 再次切换生效 (status=1)
-    status_res2 = client.post(f"/admin/records/{record_id}/status")
+    status_res2 = client.post(f"/admin/records/{record_id}/status", headers=csrf_headers)
     assert status_res2.status_code == 200
     assert status_res2.json()["status"] == 1

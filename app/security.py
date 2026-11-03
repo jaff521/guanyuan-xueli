@@ -82,6 +82,10 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
+# CSRF 防护 Token（双重 Cookie 提交模式）
+def generate_csrf_token() -> str:
+    return os.urandom(32).hex()
+
 # 6. 二维码防篡改直通 Token
 def generate_qr_token(record_id: int, cert_no: str, expires_hours: int = 24) -> str:
     expire = int(time.time()) + (expires_hours * 3600)

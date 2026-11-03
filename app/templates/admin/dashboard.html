@@ -88,6 +88,12 @@
     </div>
 
     <script>
+    function getCookie(name) {
+        const m = document.cookie.match(new RegExp('(^|; )' + name + '=([^;]*)'));
+        return m ? decodeURIComponent(m[2]) : '';
+    }
+    const CSRF_TOKEN = getCookie('csrf_token');
+
     async function doUpload() {
         const fileInput = document.getElementById('excelFile');
         if (!fileInput.files.length) return alert('请选择 .xlsx 文件');
@@ -96,7 +102,7 @@
         const resDiv = document.getElementById('importResult');
         resDiv.innerHTML = '正在导入并校验数据，请稍候...';
         try {
-            const res = await fetch('/admin/import', { method: 'POST', body: formData });
+            const res = await fetch('/admin/import', { method: 'POST', body: formData, headers: { 'X-CSRF-Token': CSRF_TOKEN } });
             const data = await res.json();
             resDiv.innerHTML = `✅ 导入完成：新增 ${data.created} 条，更新 ${data.updated} 条。` + (data.errors.length ? `<br>⚠️ 错误：${data.errors.join('<br>')}` : '');
             setTimeout(() => location.reload(), 2000);
@@ -110,7 +116,7 @@
         const formData = new FormData(form);
         const resDiv = document.getElementById('singleResult');
         try {
-            const res = await fetch('/admin/records', { method: 'POST', body: formData });
+            const res = await fetch('/admin/records', { method: 'POST', body: formData, headers: { 'X-CSRF-Token': CSRF_TOKEN } });
             if (res.ok) {
                 resDiv.innerHTML = '✅ 录入成功';
                 setTimeout(() => location.reload(), 1000);
@@ -125,7 +131,7 @@
 
     async function toggleStatus(id) {
         if (!confirm('确定要切换该证书的状态吗？')) return;
-        await fetch(`/admin/records/${id}/status`, { method: 'POST' });
+        await fetch(`/admin/records/${id}/status`, { method: 'POST', headers: { 'X-CSRF-Token': CSRF_TOKEN } });
         location.reload();
     }
     </script>
