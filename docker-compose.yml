@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  education-query:
+    build: .
+    container_name: education_query_app
+    restart: always
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/workspace/data
+    environment:
+      - APP_NAME=学历证书全国核验查询系统
+      - DEBUG=False
+      - ADMIN_USER=admin
+      - ADMIN_PASSWORD=ChangeMeStrongPassword2026!
+      - SECRET_KEY=production-secure-jwt-key-change-me-random-64-bytes-string
+      - HMAC_SECRET_KEY=production-secure-pepper-for-id-blind-hash-32-bytes
+      - AES_SECRET_KEY=production-secure-aes-gcm-key-32-bytes-length
