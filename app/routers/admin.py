@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, Request, Form, UploadFile, File, Header, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, JSONResponse
@@ -8,7 +8,7 @@ import hmac
 import jwt
 from app.database import get_db
 from app.config import get_settings
-from app.models import AdminUser, EducationRecord, QueryLog
+from app.models import AdminUser, EducationRecord, QueryLog, utc_now
 from app.security import verify_password, hash_id_card, encrypt_id_card, generate_csrf_token
 from app.services.excel_service import import_education_excel, generate_excel_template, MAX_IMPORT_SIZE_BYTES
 
@@ -55,7 +55,7 @@ async def do_login(
     db: Session = Depends(get_db)
 ):
     admin = db.query(AdminUser).filter_by(username=username).first()
-    now = datetime.utcnow()
+    now = utc_now()
 
     if admin and admin.locked_until and now < admin.locked_until:
         remain_min = max(1, int((admin.locked_until - now).total_seconds() / 60))

@@ -1,6 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, BigInteger, String, Text, SmallInteger, Boolean, DateTime
 from app.database import Base
+
+
+def utc_now() -> datetime:
+    """UTC naive 时间戳，替代已弃用的 datetime.utcnow()（Python 3.12+ 弃用）。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 class EducationRecord(Base):
     __tablename__ = "education_records"
@@ -24,8 +29,8 @@ class EducationRecord(Base):
     photo_url = Column(String(255), nullable=True)
     status = Column(SmallInteger, default=1, nullable=False)         # 1: 有效, 0: 作废软删除（全面软删除，禁止物理删除）
     remark = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
 class AdminUser(Base):
     __tablename__ = "admin_users"
@@ -38,7 +43,7 @@ class AdminUser(Base):
     failed_attempts = Column(Integer, default=0, nullable=False)
     locked_until = Column(DateTime, nullable=True)
     last_login_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 class QueryLog(Base):
     __tablename__ = "query_logs"
@@ -52,7 +57,7 @@ class QueryLog(Base):
     export_count = Column(Integer, default=0, nullable=False)
     client_ip = Column(String(64), nullable=False)
     user_agent = Column(String(255), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
 
 class SystemConfig(Base):
     __tablename__ = "system_configs"
@@ -61,4 +66,4 @@ class SystemConfig(Base):
     config_key = Column(String(64), unique=True, nullable=False, index=True)
     config_value = Column(Text, nullable=False)
     description = Column(String(255), nullable=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
