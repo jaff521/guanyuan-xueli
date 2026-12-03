@@ -4,6 +4,7 @@ from app.routers.admin import router
 from app.database import get_db
 from app.seed import init_database
 from app.models import AdminUser, EducationRecord
+from tests.helpers import login_admin
 
 def test_admin_login_and_access(db_session):
     init_database(db_session)
@@ -17,7 +18,7 @@ def test_admin_login_and_access(db_session):
     assert res_unauth.status_code == 401
 
     # 2. 登录成功获取 cookie (不自动跟随后续重定向，校验 302 及 Set-Cookie)
-    login_res = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    login_res = login_admin(client, "Admin@2026!ChangeMe")
     assert login_res.status_code == 302
     assert "admin_token" in login_res.cookies
 
@@ -35,7 +36,7 @@ def test_admin_login_lockout_on_failed_attempts(db_session):
 
     client = TestClient(app)
     for _ in range(5):
-        res = client.post("/admin/login", data={"username": "admin", "password": "WRONG_PASSWORD"}, follow_redirects=False)
+        res = login_admin(client, "WRONG_PASSWORD")
         assert res.status_code == 400
 
     admin = db_session.query(AdminUser).filter_by(username="admin").first()
@@ -43,9 +44,37 @@ def test_admin_login_lockout_on_failed_attempts(db_session):
     assert admin.locked_until is not None
 
     # 第 6 次应直接提示账号锁定
-    res_locked = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    res_locked = login_admin(client, "Admin@2026!ChangeMe")
     assert res_locked.status_code == 400
     assert "锁定" in res_locked.text
+
+def test_admin_login_requires_csrf_token(db_session):
+    """登录前置 CSRF：不带 login_csrf_token 的跨站 POST 必须 403，且不消耗失败计数。"""
+    init_database(db_session)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+
+    # 先领 cookie，再模拟跨站表单：只提交 cookie 不带表单 token
+    client.get("/admin/login")
+    res_cross_site = client.post("/admin/login", data={
+        "username": "admin", "password": "Admin@2026!ChangeMe"
+    }, follow_redirects=False)
+    assert res_cross_site.status_code == 403
+    assert "admin_token" not in res_cross_site.cookies
+
+    # 伪造 token（cookie 与表单不一致）同样 403
+    res_forged = client.post("/admin/login", data={
+        "username": "admin", "password": "Admin@2026!ChangeMe", "login_csrf_token": "forged_evil"
+    }, follow_redirects=False)
+    assert res_forged.status_code == 403
+
+    admin = db_session.query(AdminUser).filter_by(username="admin").first()
+    assert admin.failed_attempts == 0
+
+    # 正常双重提交仍可登录
+    assert login_admin(client, "Admin@2026!ChangeMe").status_code == 302
 
 def test_admin_certificate_crud(db_session):
     init_database(db_session)
@@ -53,7 +82,7 @@ def test_admin_certificate_crud(db_session):
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db_session
     client = TestClient(app)
-    login_res = client.post("/admin/login", data={"username": "admin", "password": "Admin@2026!ChangeMe"}, follow_redirects=False)
+    login_res = login_admin(client, "Admin@2026!ChangeMe")
     client.cookies.set("admin_token", login_res.cookies["admin_token"])
     client.cookies.set("csrf_token", login_res.cookies["csrf_token"])
     csrf_headers = {"X-CSRF-Token": login_res.cookies["csrf_token"]}

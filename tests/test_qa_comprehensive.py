@@ -13,6 +13,7 @@ from app.routers import public, admin
 from app.middleware import SecurityHeadersMiddleware, RateLimitMiddleware, get_client_ip
 from app.config import get_settings, validate_production_settings, INSECURE_SECRET_DEFAULTS, DEFAULT_ADMIN_PASSWORD
 from app.services.excel_service import MAX_IMPORT_SIZE_BYTES
+from tests.helpers import login_admin
 
 # ==============================================================================
 # 1. 真实模拟数据集（覆盖名校、多学科、本硕博多层次、18位身份证及护照）
@@ -145,7 +146,7 @@ def test_csrf_protection_on_admin_write_routes(test_app):
     client = TestClient(test_app)
     
     # 登录获取鉴权 Cookie
-    login_res = client.post("/admin/login", data={"username": "admin", "password": DEFAULT_ADMIN_PASSWORD}, follow_redirects=False)
+    login_res = login_admin(client, DEFAULT_ADMIN_PASSWORD)
     assert login_res.status_code == 302
     admin_token = login_res.cookies["admin_token"]
     csrf_token = login_res.cookies["csrf_token"]
@@ -176,7 +177,7 @@ def test_csrf_protection_on_admin_write_routes(test_app):
 def test_excel_upload_security_validations(test_app):
     """测试 Excel 导入多层防御：扩展名校验、ZIP Magic 字节校验、大小上限校验"""
     client = TestClient(test_app)
-    login_res = client.post("/admin/login", data={"username": "admin", "password": DEFAULT_ADMIN_PASSWORD}, follow_redirects=False)
+    login_res = login_admin(client, DEFAULT_ADMIN_PASSWORD)
     client.cookies.set("admin_token", login_res.cookies["admin_token"])
     client.cookies.set("csrf_token", login_res.cookies["csrf_token"])
     csrf_headers = {"X-CSRF-Token": login_res.cookies["csrf_token"]}
@@ -202,7 +203,7 @@ def test_excel_upload_security_validations(test_app):
 def test_excel_upsert_preserves_revocation_status(test_app, db_session):
     """关键安全规则：Excel 覆盖更新时，严禁静默复活已被作废 (status=0) 的证书"""
     client = TestClient(test_app)
-    login_res = client.post("/admin/login", data={"username": "admin", "password": DEFAULT_ADMIN_PASSWORD}, follow_redirects=False)
+    login_res = login_admin(client, DEFAULT_ADMIN_PASSWORD)
     client.cookies.set("admin_token", login_res.cookies["admin_token"])
     client.cookies.set("csrf_token", login_res.cookies["csrf_token"])
     csrf_headers = {"X-CSRF-Token": login_res.cookies["csrf_token"]}
@@ -302,7 +303,7 @@ def test_full_real_operation_lifecycle(test_app, db_session):
     # -------------------------------------------------------------
     # Step 1: 管理员登录
     # -------------------------------------------------------------
-    login_res = client.post("/admin/login", data={"username": "admin", "password": DEFAULT_ADMIN_PASSWORD}, follow_redirects=False)
+    login_res = login_admin(client, DEFAULT_ADMIN_PASSWORD)
     assert login_res.status_code == 302
     client.cookies.set("admin_token", login_res.cookies["admin_token"])
     client.cookies.set("csrf_token", login_res.cookies["csrf_token"])
