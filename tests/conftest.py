@@ -5,6 +5,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base
 import app.models  # noqa: F401
 
+
 @pytest.fixture
 def db_session():
     engine = create_engine(

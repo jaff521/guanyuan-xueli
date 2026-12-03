@@ -14,6 +14,7 @@
         <h3>后台管理系统</h3>
         {% if error %}<div style="color: red; font-size: 13px; margin-bottom: 15px; text-align: center;">{{ error }}</div>{% endif %}
         <form method="POST" action="/admin/login">
+            <input type="hidden" name="login_csrf_token" value="{{ login_csrf_token }}">
             <div class="form-group"><label>账号：</label><input type="text" name="username" required autocomplete="off"></div>
             <div class="form-group"><label>密码：</label><input type="password" name="password" required></div>
             <button class="btn-submit" style="width: 100%; margin-top: 15px;" type="submit">登 录</button>

@@ -45,22 +45,39 @@ def verify_csrf_token(
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    return templates.TemplateResponse(request=request, name="admin/login.html", context={"error": None})
+    # 登录前置 CSRF：GET 时下发 login_csrf Cookie 并内嵌到表单，POST 做双重提交比对，
+    # 阻断第三方站点跨站强制登录管理员 / 恶意刷失败计数锁死账号。
+    token = generate_csrf_token()
+    res = templates.TemplateResponse(request=request, name="admin/login.html", context={
+        "error": None,
+        "login_csrf_token": token
+    })
+    res.set_cookie(key="login_csrf", value=token, httponly=False, samesite="lax", secure=not settings.DEBUG)
+    return res
 
 @router.post("/login")
 async def do_login(
     request: Request,
     username: str = Form(...),
     password: str = Form(...),
+    login_csrf_token: str = Form(""),
     db: Session = Depends(get_db)
 ):
+    cookie_csrf = request.cookies.get("login_csrf", "")
+    if not cookie_csrf or not login_csrf_token or not hmac.compare_digest(cookie_csrf, login_csrf_token.strip()):
+        return templates.TemplateResponse(request=request, name="admin/login.html", context={
+            "error": "校验令牌缺失或过期，请刷新页面后重试",
+            "login_csrf_token": generate_csrf_token()
+        }, status_code=403)
+
     admin = db.query(AdminUser).filter_by(username=username).first()
     now = utc_now()
 
     if admin and admin.locked_until and now < admin.locked_until:
         remain_min = max(1, int((admin.locked_until - now).total_seconds() / 60))
         return templates.TemplateResponse(request=request, name="admin/login.html", context={
-            "error": f"连续登录失败超限，账号已被锁定，请 {remain_min} 分钟后再试"
+            "error": f"连续登录失败超限，账号已被锁定，请 {remain_min} 分钟后再试",
+            "login_csrf_token": cookie_csrf
         }, status_code=400)
 
     if not admin or not verify_password(password, admin.password_hash):
@@ -70,7 +87,8 @@ async def do_login(
                 admin.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
             db.commit()
         return templates.TemplateResponse(request=request, name="admin/login.html", context={
-            "error": "用户名或密码错误"
+            "error": "用户名或密码错误",
+            "login_csrf_token": cookie_csrf
         }, status_code=400)
 
     # 登录成功重置失败计数与锁
